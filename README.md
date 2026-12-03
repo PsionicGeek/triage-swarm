@@ -80,13 +80,16 @@ Run unit/integration tests and the golden evaluation benchmark:
 cd backend
 .venv/bin/pytest -v
 .venv/bin/python -m evals.run_evals
+# Or run live against your configured Groq/OpenAI/Gemini key:
+.venv/bin/python -m evals.run_evals --live --pace-seconds 15
 ```
 
-| Metric | Result (6 Golden Cases) |
-| :--- | :---: |
-| Triage Routing Accuracy | `100%` |
-| Component Attribution Accuracy | `100%` |
-| Hybrid RAG Mean Recall@5 | `100%` |
-| Hybrid RAG Mean MRR | `0.833` |
-| Mean Critic Groundedness | `0.95` |
-| Zero Phantom Citations | `6 / 6` |
+| Metric | Deterministic CI | Live Groq (`gpt-oss-20b` + `120b`) |
+| :--- | :---: | :---: |
+| Triage Routing Accuracy | `100%` | `100%` |
+| Component Attribution Accuracy | `100%` | `100%` |
+| Hybrid RAG Mean Recall@5 | `100%` | `100%` |
+| Hybrid RAG Mean MRR | `0.833` | `0.833` |
+| Mean Critic Groundedness | `0.95` | `0.908` |
+| Zero Phantom Citations | `6 / 6` | `6 / 6` |
+| Avg Tokens / Latency | — | `3,384` tok / `3.74 s` |

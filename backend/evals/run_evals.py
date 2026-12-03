@@ -15,6 +15,7 @@ def run_evaluation_suite(
     rag_store: HybridRAGStore | None = None,
     orchestrator: TriageSwarmOrchestrator | None = None,
     live: bool = False,
+    pace_seconds: float = 0.0,
 ) -> dict[str, Any]:
     """Runs automated RAG Recall@K, MRR, Groundedness, and Triage Routing evaluation."""
     owns_resources = False
@@ -45,7 +46,9 @@ def run_evaluation_suite(
         total_tokens = 0
         fallback_errors: list[str] = []
 
-        for case in GOLDEN_EVAL_DATASET:
+        for idx, case in enumerate(GOLDEN_EVAL_DATASET):
+            if pace_seconds > 0 and idx > 0:
+                time.sleep(pace_seconds)
             t0 = time.perf_counter()
             query = f"{case.ticket.subject} {case.ticket.body} {case.ticket.error_logs}"
             retrieved = rag_store.search(query=query, top_k=5)
@@ -143,6 +146,12 @@ if __name__ == "__main__":
         action="store_true",
         help="Use configured LLM provider from .env (e.g. Groq) instead of deterministic mock mode.",
     )
+    parser.add_argument(
+        "--pace-seconds",
+        type=float,
+        default=0.0,
+        help="Optional sleep between eval cases to respect free-tier TPM rate limits (e.g. 12).",
+    )
     args = parser.parse_args()
-    report = run_evaluation_suite(live=args.live)
+    report = run_evaluation_suite(live=args.live, pace_seconds=args.pace_seconds)
     print(json.dumps(report, indent=2))

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import argparse
 import time
 from typing import Any
 
 from app.agents.graph import TriageSwarmOrchestrator
 from app.config import Settings
-from app.models import TriageRunRecord
 from app.rag.ingest import ensure_seed_corpus
 from app.rag.store import HybridRAGStore
 from evals.dataset import GOLDEN_EVAL_DATASET
@@ -14,12 +14,17 @@ from evals.dataset import GOLDEN_EVAL_DATASET
 def run_evaluation_suite(
     rag_store: HybridRAGStore | None = None,
     orchestrator: TriageSwarmOrchestrator | None = None,
+    live: bool = False,
 ) -> dict[str, Any]:
     """Runs automated RAG Recall@K, MRR, Groundedness, and Triage Routing evaluation."""
     owns_resources = False
     if rag_store is None or orchestrator is None:
         owns_resources = True
-        settings = Settings(environment="test", llm_provider="mock")
+        settings = (
+            Settings(environment="test")
+            if live
+            else Settings(environment="test", llm_provider="mock")
+        )
         rag_store = HybridRAGStore(settings=settings, in_memory=True)
         ensure_seed_corpus(rag_store)
         orchestrator = TriageSwarmOrchestrator(
@@ -27,6 +32,7 @@ def run_evaluation_suite(
             settings=settings,
             checkpointer_path=":memory:",
         )
+    active_provider = orchestrator.settings.active_provider()
 
     try:
         results: list[dict[str, Any]] = []
@@ -36,6 +42,7 @@ def run_evaluation_suite(
         routing_correct = 0
         component_correct = 0
         total_latency_ms = 0
+        total_tokens = 0
 
         for case in GOLDEN_EVAL_DATASET:
             t0 = time.perf_counter()
@@ -80,6 +87,8 @@ def run_evaluation_suite(
             recall_scores.append(recall)
             mrr_scores.append(rr)
             groundedness_scores.append(float(verdict["groundedness_score"]))
+            case_tokens = int(state.get("total_tokens", 0))
+            total_tokens += case_tokens
 
             results.append(
                 {
@@ -92,6 +101,7 @@ def run_evaluation_suite(
                     "mrr": round(rr, 3),
                     "groundedness": verdict["groundedness_score"],
                     "zero_phantom_citations": zero_phantom_citations,
+                    "tokens_used": case_tokens,
                     "latency_ms": elapsed_ms,
                 }
             )
@@ -99,12 +109,14 @@ def run_evaluation_suite(
         n = len(GOLDEN_EVAL_DATASET)
         return {
             "summary": {
+                "provider": active_provider,
                 "total_cases": n,
                 "routing_accuracy": round(routing_correct / n, 3),
                 "component_accuracy": round(component_correct / n, 3),
                 "mean_recall_at_5": round(sum(recall_scores) / n, 3),
                 "mean_mrr": round(sum(mrr_scores) / n, 3),
                 "mean_groundedness": round(sum(groundedness_scores) / n, 3),
+                "avg_tokens": round(total_tokens / n, 1),
                 "avg_latency_ms": round(total_latency_ms / n, 1),
             },
             "cases": results,
@@ -117,5 +129,12 @@ def run_evaluation_suite(
 if __name__ == "__main__":
     import json
 
-    report = run_evaluation_suite()
+    parser = argparse.ArgumentParser(description="Run TriageSwarm L2 evaluation harness.")
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Use configured LLM provider from .env (e.g. Groq) instead of deterministic mock mode.",
+    )
+    args = parser.parse_args()
+    report = run_evaluation_suite(live=args.live)
     print(json.dumps(report, indent=2))

@@ -71,6 +71,7 @@ def test_404_model_not_found_auto_discovers_active_model(monkeypatch):
     monkeypatch.setattr(httpx, "Client", patched_client)
 
     settings = Settings(
+        _env_file=None,
         llm_provider="groq",
         groq_api_key="gsk_test",
         groq_worker_model="deprecated-model",
@@ -86,4 +87,47 @@ def test_404_model_not_found_auto_discovers_active_model(monkeypatch):
     assert res.model_used == "openai/gpt-oss-20b"
     assert res.data == {"status": "recovered"}
     assert res.tokens_used == 111
+    assert res.fallback_reason is None
+
+
+def test_429_rate_limit_degrades_critic_to_worker_model(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.read().decode("utf-8")
+        if "openai/gpt-oss-120b" in body:
+            return httpx.Response(429, json={"error": {"message": "TPM limit reached"}})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"approved": true}'}}],
+                "usage": {"total_tokens": 222},
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+
+    def patched_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", patched_client)
+
+    settings = Settings(
+        _env_file=None,
+        llm_provider="groq",
+        groq_api_key="gsk_test",
+        groq_worker_model="openai/gpt-oss-20b",
+        groq_critic_model="openai/gpt-oss-120b",
+    )
+    router = TieredLLMRouter(settings)
+    res = router.complete_json(
+        tier="critic",
+        system_prompt="Return JSON",
+        user_prompt="audit",
+        fallback_fn=lambda: {"approved": False},
+    )
+    assert res.provider == "groq"
+    assert res.model_used == "openai/gpt-oss-20b"
+    assert res.data == {"approved": True}
+    assert res.tokens_used == 222
     assert res.fallback_reason is None

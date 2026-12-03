@@ -114,30 +114,34 @@ class TieredLLMRouter:
 
         try:
             with httpx.Client(timeout=30.0) as client:
-                resp = client.post(
-                    f"{base_url.rstrip('/')}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                )
-                if resp.status_code == 404:
-                    discovered = self._discover_fallback_model(client, base_url, headers, tier)
-                    if discovered and discovered != model:
-                        self._discovered_models[(provider, tier)] = discovered
-                        model = discovered
-                        payload["model"] = discovered
-                        resp = client.post(
-                            f"{base_url.rstrip('/')}/chat/completions",
-                            headers=headers,
-                            json=payload,
-                        )
-                if resp.status_code == 400 and "response_format" in payload:
-                    # Retry without strict json_object mode if provider/model rejects schema enforcement
-                    retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
+                active_tier: Tier = tier
+                resp: httpx.Response | None = None
+                for _ in range(3):
                     resp = client.post(
                         f"{base_url.rstrip('/')}/chat/completions",
                         headers=headers,
-                        json=retry_payload,
+                        json=payload,
                     )
+                    if resp.status_code == 404:
+                        discovered = self._discover_fallback_model(client, base_url, headers, active_tier)
+                        if discovered and discovered != model:
+                            self._discovered_models[(provider, active_tier)] = discovered
+                            model = discovered
+                            payload["model"] = discovered
+                            continue
+                    if resp.status_code == 429 and active_tier == "critic":
+                        _, _, _, worker_model = self.resolve_provider_and_model("worker")
+                        worker_model = self._discovered_models.get((provider, "worker"), worker_model)
+                        if worker_model and worker_model != model:
+                            active_tier = "worker"
+                            model = worker_model
+                            payload["model"] = worker_model
+                            continue
+                    if resp.status_code == 400 and "response_format" in payload:
+                        payload = {k: v for k, v in payload.items() if k != "response_format"}
+                        continue
+                    break
+                assert resp is not None
                 resp.raise_for_status()
                 body = resp.json()
 

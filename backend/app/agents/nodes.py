@@ -207,8 +207,8 @@ class TriageNodes:
             return self._heuristic_triage_packet(ticket, parsed, code_chunks, runbook_chunks).model_dump()
 
         evidence_block = "\n\n".join(
-            f"[{c.doc_id}] ({c.source_type.value}) {c.title} | path={c.file_path} | score={c.rerank_score}\n{c.content}"
-            for c in all_chunks
+            f"[{c.doc_id}] ({c.source_type.value}) {c.title} | path={c.file_path} | score={c.rerank_score}\n{c.content[:650]}"
+            for c in (code_chunks[:3] + runbook_chunks[:3])
         )
         revision_note = ""
         if prior_verdict and not prior_verdict.get("approved", True):
@@ -317,11 +317,20 @@ class TriageNodes:
             "Return JSON: approved (bool), groundedness_score (0..1), hallucination_flags (list[str]), "
             "missing_evidence (list[str]), revision_instructions (str)."
         )
+        compact_packet = {
+            "decision": packet.decision.value,
+            "severity": packet.severity.value,
+            "suspected_component": packet.suspected_component,
+            "root_cause_hypothesis": packet.root_cause_hypothesis,
+            "reproduction_steps": packet.reproduction_steps,
+            "cited_doc_ids": [c.doc_id for c in packet.citations],
+        }
         user_prompt = (
             f"Valid doc_ids: {sorted(valid_ids)}\n"
-            f"Ticket: {ticket.model_dump_json()}\n"
-            f"Parsed missing_critical_info: {parsed.missing_critical_info}\n"
-            f"Proposed TriagePacket: {packet.model_dump_json()}"
+            f"Ticket: {ticket.ticket_id} | {ticket.subject} | tier={ticket.customer_tier}\n"
+            f"Parsed error_codes={parsed.error_codes}, endpoints={parsed.endpoints}, "
+            f"missing_critical_info={parsed.missing_critical_info}\n"
+            f"Proposed TriagePacket: {compact_packet}"
         )
 
         res = self.router.complete_json(

@@ -43,6 +43,7 @@ def run_evaluation_suite(
         component_correct = 0
         total_latency_ms = 0
         total_tokens = 0
+        fallback_errors: list[str] = []
 
         for case in GOLDEN_EVAL_DATASET:
             t0 = time.perf_counter()
@@ -89,6 +90,10 @@ def run_evaluation_suite(
             groundedness_scores.append(float(verdict["groundedness_score"]))
             case_tokens = int(state.get("total_tokens", 0))
             total_tokens += case_tokens
+            case_traces = state.get("traces", [])
+            case_fallbacks = [t for t in case_traces if "(fallback)" in str(t.get("model_used", ""))]
+            for fb in case_fallbacks:
+                fallback_errors.append(fb.get("summary", "fallback"))
 
             results.append(
                 {
@@ -101,6 +106,7 @@ def run_evaluation_suite(
                     "mrr": round(rr, 3),
                     "groundedness": verdict["groundedness_score"],
                     "zero_phantom_citations": zero_phantom_citations,
+                    "fallback_count": len(case_fallbacks),
                     "tokens_used": case_tokens,
                     "latency_ms": elapsed_ms,
                 }
@@ -116,6 +122,8 @@ def run_evaluation_suite(
                 "mean_recall_at_5": round(sum(recall_scores) / n, 3),
                 "mean_mrr": round(sum(mrr_scores) / n, 3),
                 "mean_groundedness": round(sum(groundedness_scores) / n, 3),
+                "fallback_calls": len(fallback_errors),
+                "sample_fallback_error": fallback_errors[0] if fallback_errors else None,
                 "avg_tokens": round(total_tokens / n, 1),
                 "avg_latency_ms": round(total_latency_ms / n, 1),
             },

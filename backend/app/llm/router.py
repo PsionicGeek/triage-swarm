@@ -22,6 +22,7 @@ class LLMResult:
     tier: Tier
     tokens_used: int
     latency_ms: int
+    fallback_reason: str | None = None
 
 
 class TieredLLMRouter:
@@ -90,9 +91,13 @@ class TieredLLMRouter:
                 latency_ms=elapsed,
             )
 
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "TriageSwarm/0.1",
+        }
+        clean_key = api_key.strip().strip('"').strip("'")
+        if clean_key:
+            headers["Authorization"] = f"Bearer {clean_key}"
 
         payload: dict[str, Any] = {
             "model": model,
@@ -111,6 +116,14 @@ class TieredLLMRouter:
                     headers=headers,
                     json=payload,
                 )
+                if resp.status_code == 400 and "response_format" in payload:
+                    # Retry without strict json_object mode if provider/model rejects schema enforcement
+                    retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    resp = client.post(
+                        f"{base_url.rstrip('/')}/chat/completions",
+                        headers=headers,
+                        json=retry_payload,
+                    )
                 resp.raise_for_status()
                 body = resp.json()
 
@@ -127,7 +140,20 @@ class TieredLLMRouter:
                 tokens_used=tokens,
                 latency_ms=elapsed,
             )
-        except Exception:
+        except httpx.HTTPStatusError as exc:
+            err_detail = f"HTTP {exc.response.status_code}: {exc.response.text[:200]}"
+            data = fallback_fn()
+            elapsed = max(1, int((time.perf_counter() - start) * 1000))
+            return LLMResult(
+                data=data,
+                model_used=f"{model} (fallback)",
+                provider=f"{provider}->fallback",
+                tier=tier,
+                tokens_used=250,
+                latency_ms=elapsed,
+                fallback_reason=err_detail,
+            )
+        except Exception as exc:
             # Graceful resilience fallback so transient provider outages never drop a triage run
             data = fallback_fn()
             elapsed = max(1, int((time.perf_counter() - start) * 1000))
@@ -138,6 +164,7 @@ class TieredLLMRouter:
                 tier=tier,
                 tokens_used=250,
                 latency_ms=elapsed,
+                fallback_reason=f"{type(exc).__name__}: {str(exc)[:200]}",
             )
 
     @staticmethod

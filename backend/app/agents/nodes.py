@@ -123,6 +123,7 @@ class TriageNodes:
             summary=(
                 f"Extracted {len(parsed.error_codes)} error codes, {len(parsed.endpoints)} endpoints; "
                 f"missing_info={len(parsed.missing_critical_info)}"
+                + (f" [fallback: {res.fallback_reason}]" if res.fallback_reason else "")
             ),
             tokens_used=res.tokens_used,
             latency_ms=res.latency_ms,
@@ -253,6 +254,7 @@ class TriageNodes:
             summary=(
                 f"Synthesized {packet.decision.value} ({packet.severity.value}, "
                 f"conf={packet.confidence:.2f}, citations={len(packet.citations)})"
+                + (f" [fallback: {res.fallback_reason}]" if res.fallback_reason else "")
             ),
             tokens_used=res.tokens_used,
             latency_ms=res.latency_ms,
@@ -355,6 +357,7 @@ class TriageNodes:
             summary=(
                 f"Verdict={'APPROVED' if verdict.approved else 'REVISION_REQUESTED'} "
                 f"(groundedness={verdict.groundedness_score:.2f}, flags={len(verdict.hallucination_flags)})"
+                + (f" [fallback: {res.fallback_reason}]" if res.fallback_reason else "")
             ),
             tokens_used=res.tokens_used,
             latency_ms=res.latency_ms,

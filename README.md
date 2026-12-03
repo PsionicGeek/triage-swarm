@@ -32,7 +32,7 @@ flowchart TD
   - Splits lightweight extraction (`worker` tier) from synthesis/auditing (`critic` tier), supporting **Groq** (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`), **Gemini**, **OpenAI**, **Ollama**, and deterministic offline mode.
   - Enforces per-run `MAX_AGENT_STEPS`, `MAX_TOKEN_BUDGET`, and `MAX_CRITIC_REVISIONS` circuit breakers.
 - **Streaming API & Control Plane (`backend/app/main.py`, `frontend/`)**:
-  - `POST /api/triage/stream` streams per-node updates via Server-Sent Events (SSE) to the Next.js dashboard, alongside a Hybrid RAG fusion score inspector, custom document ingestion, and 1-click HITL resolution.
+  - `POST /api/triage/stream` streams per-node updates via Server-Sent Events (SSE) to the Next.js dashboard, alongside `POST /api/knowledge/ingest-repo` (live GitHub repository, commit, and PR ingestion), a Hybrid RAG fusion score inspector, and 1-click HITL resolution.
 
 ---
 

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.agents.graph import TriageSwarmOrchestrator
 from app.config import Settings, get_settings
@@ -21,6 +21,7 @@ from app.models import (
     TicketInput,
     TriageRunRecord,
 )
+from app.rag.github_ingest import ingest_github_repo
 from app.rag.ingest import ensure_seed_corpus, ingest_documents
 from app.rag.store import HybridRAGStore
 
@@ -33,6 +34,15 @@ class SearchRequest(BaseModel):
 
 class IngestRequest(BaseModel):
     documents: list[KnowledgeDocument]
+
+
+class RepoIngestRequest(BaseModel):
+    repo_url: str = Field(min_length=3, max_length=256)
+    branch: str | None = None
+    max_files: int = Field(default=40, ge=1, le=150)
+    max_commits: int = Field(default=15, ge=0, le=50)
+    max_prs: int = Field(default=10, ge=0, le=30)
+    clear_existing: bool = False
 
 
 class AppContainer:
@@ -115,6 +125,24 @@ def create_app(settings: Settings | None = None, in_memory: bool = False) -> Fas
         c = get_container()
         count = ingest_documents(c.rag_store, req.documents)
         return {"ingested": count, "total_indexed": c.rag_store.count()}
+
+    @app.post("/api/knowledge/ingest-repo")
+    def ingest_repo(req: RepoIngestRequest) -> dict[str, Any]:
+        c = get_container()
+        try:
+            return ingest_github_repo(
+                store=c.rag_store,
+                repo_url=req.repo_url,
+                branch=req.branch,
+                max_files=req.max_files,
+                max_commits=req.max_commits,
+                max_prs=req.max_prs,
+                clear_existing=req.clear_existing,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/api/knowledge/search")
     def search_knowledge(req: SearchRequest) -> dict[str, Any]:

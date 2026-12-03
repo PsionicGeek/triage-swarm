@@ -53,6 +53,15 @@ class HybridRAGStore:
     def count(self) -> int:
         return len(self._documents)
 
+    def clear(self) -> None:
+        """Reset all indexed documents in Qdrant and BM25."""
+        self.client.delete_collection(collection_name=self.COLLECTION_NAME)
+        self._documents.clear()
+        self._bm25_doc_ids = []
+        self._bm25_corpus = []
+        self._bm25 = None
+        self._ensure_collection()
+
     def index_documents(self, docs: Sequence[KnowledgeDocument]) -> int:
         if not docs:
             return 0

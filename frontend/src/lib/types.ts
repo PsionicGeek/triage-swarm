@@ -110,6 +110,15 @@ export interface RetrievedChunk {
   rerank_score: number;
 }
 
+export interface RepoIngestResult {
+  repo: string;
+  files_indexed: number;
+  commits_indexed: number;
+  prs_indexed: number;
+  chunks_indexed: number;
+  total_indexed: number;
+}
+
 export interface EvalReport {
   summary: {
     total_cases: number;

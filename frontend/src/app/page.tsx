@@ -21,6 +21,7 @@ import type {
   EvalReport,
   HealthInfo,
   MetricsInfo,
+  RepoIngestResult,
   RetrievedChunk,
   SourceType,
   TicketInput,
@@ -77,6 +78,14 @@ export default function HomePage() {
   const [ingestContent, setIngestContent] = useState(
     "Symptom: 503 REDIS_POOL_TIMEOUT under burst load. L1 Workaround: verify max_connections >= 200."
   );
+
+  // GitHub Repo ingestion state
+  const [repoUrl, setRepoUrl] = useState("tiangolo/fastapi");
+  const [repoMaxFiles, setRepoMaxFiles] = useState(25);
+  const [repoMaxCommits, setRepoMaxCommits] = useState(10);
+  const [repoClearExisting, setRepoClearExisting] = useState(false);
+  const [loadingRepoIngest, setLoadingRepoIngest] = useState(false);
+  const [repoIngestResult, setRepoIngestResult] = useState<RepoIngestResult | null>(null);
 
   // Evals state
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
@@ -202,6 +211,28 @@ export default function HomePage() {
       await handleSearchRag();
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Ingestion failed");
+    }
+  }
+
+  async function handleIngestRepo(e: React.FormEvent) {
+    e.preventDefault();
+    setLoadingRepoIngest(true);
+    setErrorBanner(null);
+    try {
+      const res = await triageApi.ingestRepo({
+        repo_url: repoUrl,
+        max_files: repoMaxFiles,
+        max_commits: repoMaxCommits,
+        clear_existing: repoClearExisting,
+      });
+      setRepoIngestResult(res);
+      const h = await triageApi.health();
+      setHealth(h);
+      await handleSearchRag();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "GitHub repo ingestion failed");
+    } finally {
+      setLoadingRepoIngest(false);
     }
   }
 
@@ -849,6 +880,70 @@ export default function HomePage() {
               </tbody>
             </table>
           </div>
+        </div>
+
+        <div className="card">
+          <h2 className="card-title">
+            <span>Ingest Live GitHub Repository (Source Files, Commits & PRs)</span>
+            <span className="badge">git clone + GitHub API</span>
+          </h2>
+          <form onSubmit={handleIngestRepo}>
+            <div className="btn-row" style={{ marginBottom: "0.75rem" }}>
+              <input
+                aria-label="GitHub Repository URL or owner/repo"
+                className="input"
+                style={{ flex: 3, minWidth: "220px" }}
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                placeholder="owner/repo or https://github.com/owner/repo"
+              />
+              <input
+                aria-label="Max Source Files"
+                type="number"
+                min={1}
+                max={150}
+                className="input"
+                style={{ flex: 1, minWidth: "90px" }}
+                value={repoMaxFiles}
+                onChange={(e) => setRepoMaxFiles(Number(e.target.value) || 25)}
+              />
+              <input
+                aria-label="Max Recent Commits"
+                type="number"
+                min={0}
+                max={50}
+                className="input"
+                style={{ flex: 1, minWidth: "90px" }}
+                value={repoMaxCommits}
+                onChange={(e) => setRepoMaxCommits(Number(e.target.value) || 10)}
+              />
+            </div>
+            <div className="btn-row" style={{ marginBottom: "0.75rem" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.85rem" }}>
+                <input
+                  type="checkbox"
+                  checked={repoClearExisting}
+                  onChange={(e) => setRepoClearExisting(e.target.checked)}
+                />
+                Replace existing corpus before indexing
+              </label>
+              <button type="submit" className="btn btn-primary" disabled={loadingRepoIngest}>
+                {loadingRepoIngest ? "Cloning & Indexing..." : "Clone & Index GitHub Repo"}
+              </button>
+            </div>
+          </form>
+          {repoIngestResult && (
+            <div className="trace-item" aria-live="polite">
+              <div className="trace-meta">
+                <span>Indexed {repoIngestResult.repo}</span>
+                <span className="badge badge-ok">total_indexed: {repoIngestResult.total_indexed}</span>
+              </div>
+              <div style={{ marginTop: "0.25rem", color: "var(--text-secondary)" }}>
+                Files: {repoIngestResult.files_indexed} • Commits: {repoIngestResult.commits_indexed} • PRs:{" "}
+                {repoIngestResult.prs_indexed} • Chunks: {repoIngestResult.chunks_indexed}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="card">

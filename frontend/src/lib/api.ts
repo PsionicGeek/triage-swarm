@@ -4,6 +4,7 @@ import type {
   EvalReport,
   HealthInfo,
   MetricsInfo,
+  RepoIngestResult,
   RetrievedChunk,
   SourceType,
   TicketInput,
@@ -113,6 +114,17 @@ export const triageApi = {
     apiFetch<{ ingested: number; total_indexed: number }>("/api/knowledge/ingest", {
       method: "POST",
       body: JSON.stringify({ documents: [doc] }),
+    }),
+  ingestRepo: (payload: {
+    repo_url: string;
+    branch?: string;
+    max_files: number;
+    max_commits: number;
+    clear_existing: boolean;
+  }) =>
+    apiFetch<RepoIngestResult>("/api/knowledge/ingest-repo", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   runEvals: () => apiFetch<EvalReport>("/api/evals/run", { method: "POST" }),
 };

@@ -1,0 +1,32 @@
+# Environments & Secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Local Runtime Databases
+backend/data_store/
+backend/data/
+data_store/
+*.db
+*.db-shm
+*.db-wal
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+
+# OS
+.DS_Store
+
+# Local scratch & overrides
+.local/

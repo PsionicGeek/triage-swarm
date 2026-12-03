@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Literal
+
+import httpx
+
+from app.config import Settings, get_settings
+
+Tier = Literal["worker", "critic"]
+JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+@dataclass
+class LLMResult:
+    data: dict[str, Any]
+    model_used: str
+    provider: str
+    tier: Tier
+    tokens_used: int
+    latency_ms: int
+
+
+class TieredLLMRouter:
+    """Routes lightweight tasks to fast worker models (e.g. Groq Llama-3.1-8B)
+    and high-stakes synthesis/audit to reasoning models (e.g. Groq Llama-3.3-70B).
+    Falls back to deterministic structured synthesis when running in mock/offline mode.
+    """
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or get_settings()
+
+    def resolve_provider_and_model(self, tier: Tier) -> tuple[str, str, str, str]:
+        provider = self.settings.active_provider()
+        if provider == "groq":
+            model = (
+                self.settings.groq_worker_model
+                if tier == "worker"
+                else self.settings.groq_critic_model
+            )
+            return provider, self.settings.groq_base_url, self.settings.groq_api_key, model
+        if provider == "gemini":
+            model = (
+                self.settings.gemini_worker_model
+                if tier == "worker"
+                else self.settings.gemini_critic_model
+            )
+            return provider, self.settings.gemini_base_url, self.settings.gemini_api_key, model
+        if provider == "openai":
+            model = (
+                self.settings.openai_worker_model
+                if tier == "worker"
+                else self.settings.openai_critic_model
+            )
+            return provider, self.settings.openai_base_url, self.settings.openai_api_key, model
+        if provider == "ollama":
+            model = (
+                self.settings.ollama_worker_model
+                if tier == "worker"
+                else self.settings.ollama_critic_model
+            )
+            return provider, self.settings.ollama_base_url, "ollama", model
+        return "mock", "", "", f"deterministic-{tier}-v1"
+
+    def complete_json(
+        self,
+        *,
+        tier: Tier,
+        system_prompt: str,
+        user_prompt: str,
+        fallback_fn: Callable[[], dict[str, Any]],
+        temperature: float = 0.1,
+    ) -> LLMResult:
+        provider, base_url, api_key, model = self.resolve_provider_and_model(tier)
+        start = time.perf_counter()
+
+        if provider == "mock":
+            data = fallback_fn()
+            elapsed = max(1, int((time.perf_counter() - start) * 1000))
+            est_tokens = max(120, (len(system_prompt) + len(user_prompt) + len(json.dumps(data))) // 4)
+            return LLMResult(
+                data=data,
+                model_used=model,
+                provider=provider,
+                tier=tier,
+                tokens_used=est_tokens,
+                latency_ms=elapsed,
+            )
+
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        payload: dict[str, Any] = {
+            "model": model,
+            "temperature": temperature,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+        }
+
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                resp = client.post(
+                    f"{base_url.rstrip('/')}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+
+            content = body["choices"][0]["message"]["content"]
+            parsed = self._parse_json_content(content)
+            usage = body.get("usage") or {}
+            tokens = int(usage.get("total_tokens") or 400)
+            elapsed = max(1, int((time.perf_counter() - start) * 1000))
+            return LLMResult(
+                data=parsed,
+                model_used=model,
+                provider=provider,
+                tier=tier,
+                tokens_used=tokens,
+                latency_ms=elapsed,
+            )
+        except Exception:
+            # Graceful resilience fallback so transient provider outages never drop a triage run
+            data = fallback_fn()
+            elapsed = max(1, int((time.perf_counter() - start) * 1000))
+            return LLMResult(
+                data=data,
+                model_used=f"{model} (fallback)",
+                provider=f"{provider}->fallback",
+                tier=tier,
+                tokens_used=250,
+                latency_ms=elapsed,
+            )
+
+    @staticmethod
+    def _parse_json_content(content: str) -> dict[str, Any]:
+        text = content.strip()
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            match = JSON_BLOCK_RE.search(text)
+            if not match:
+                raise ValueError("LLM response did not contain valid JSON object")
+            return json.loads(match.group(0))

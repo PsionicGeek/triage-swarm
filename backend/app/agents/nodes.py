@@ -112,6 +112,9 @@ class TriageNodes:
             parsed.error_codes = heur["error_codes"]
         if not parsed.endpoints and heur["endpoints"]:
             parsed.endpoints = heur["endpoints"]
+        if parsed.error_codes or parsed.endpoints:
+            # Actionable technical identifiers exist; do not let optional questions block diagnosis
+            parsed.missing_critical_info = []
         if not parsed.search_queries:
             parsed.search_queries = heur["search_queries"]
 
@@ -222,9 +225,11 @@ class TriageNodes:
             "You are an L2 Triage Packet Synthesizer Agent. Produce a strictly grounded JSON TriagePacket.\n"
             "Rules:\n"
             "1. Every citation doc_id MUST come verbatim from the provided evidence brackets [doc_id].\n"
-            "2. If parsed.missing_critical_info is non-empty and evidence cannot pinpoint a single error signature, "
-            "set decision='needs_customer_info'.\n"
-            "3. Choose decision from: 'l1_workaround', 'eng_escalation', 'needs_customer_info'.\n"
+            "2. Choose decision='needs_customer_info' ONLY when BOTH error_codes and endpoints are empty AND "
+            "parsed.missing_critical_info is non-empty; in that case set suspected_component='unknown (awaiting telemetry)'.\n"
+            "3. If error_codes or endpoints are present and retrieved runbook/code matches, choose 'l1_workaround' "
+            "(if a runbook gives a verified customer workaround like upgrading SDK or changing middleware/flags) or "
+            "'eng_escalation' (if runbook/issue requires internal engineering action).\n"
             "4. Choose severity from: 'SEV-1', 'SEV-2', 'SEV-3', 'SEV-4'.\n"
             "5. Return JSON keys: decision, severity, confidence (0..1), root_cause_hypothesis, suspected_component, "
             "suspected_commit (nullable), linked_known_issue (nullable), reproduction_steps (list[str]), "
@@ -440,6 +445,10 @@ class TriageNodes:
             merged["decision"] = fallback["decision"]
         if merged.get("severity") not in {s.value for s in Severity}:
             merged["severity"] = fallback["severity"]
+        if merged["decision"] == TriageDecision.NEEDS_CUSTOMER_INFO.value and "unknown" not in str(
+            merged.get("suspected_component", "")
+        ).lower():
+            merged["suspected_component"] = "unknown (awaiting telemetry)"
         return merged
 
     @staticmethod

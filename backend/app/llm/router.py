@@ -111,6 +111,8 @@ class TieredLLMRouter:
             ],
             "response_format": {"type": "json_object"},
         }
+        if provider == "groq" and "gpt-oss" in model.lower():
+            payload["reasoning_effort"] = "low"
 
         try:
             with httpx.Client(timeout=30.0) as client:
@@ -137,8 +139,12 @@ class TieredLLMRouter:
                             model = worker_model
                             payload["model"] = worker_model
                             continue
-                    if resp.status_code == 400 and "response_format" in payload:
-                        payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    if resp.status_code == 400 and ("response_format" in payload or "reasoning_effort" in payload):
+                        payload = {
+                            k: v
+                            for k, v in payload.items()
+                            if k not in ("response_format", "reasoning_effort")
+                        }
                         continue
                     break
                 assert resp is not None

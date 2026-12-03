@@ -33,6 +33,7 @@ class TieredLLMRouter:
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
+        self._discovered_models: dict[tuple[str, Tier], str] = {}
 
     def resolve_provider_and_model(self, tier: Tier) -> tuple[str, str, str, str]:
         provider = self.settings.active_provider()
@@ -76,6 +77,8 @@ class TieredLLMRouter:
         temperature: float = 0.1,
     ) -> LLMResult:
         provider, base_url, api_key, model = self.resolve_provider_and_model(tier)
+        if (provider, tier) in self._discovered_models:
+            model = self._discovered_models[(provider, tier)]
         start = time.perf_counter()
 
         if provider == "mock":
@@ -116,6 +119,17 @@ class TieredLLMRouter:
                     headers=headers,
                     json=payload,
                 )
+                if resp.status_code == 404:
+                    discovered = self._discover_fallback_model(client, base_url, headers, tier)
+                    if discovered and discovered != model:
+                        self._discovered_models[(provider, tier)] = discovered
+                        model = discovered
+                        payload["model"] = discovered
+                        resp = client.post(
+                            f"{base_url.rstrip('/')}/chat/completions",
+                            headers=headers,
+                            json=payload,
+                        )
                 if resp.status_code == 400 and "response_format" in payload:
                     # Retry without strict json_object mode if provider/model rejects schema enforcement
                     retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
@@ -166,6 +180,40 @@ class TieredLLMRouter:
                 latency_ms=elapsed,
                 fallback_reason=f"{type(exc).__name__}: {str(exc)[:200]}",
             )
+
+    @staticmethod
+    def _discover_fallback_model(
+        client: httpx.Client,
+        base_url: str,
+        headers: dict[str, str],
+        tier: Tier,
+    ) -> str | None:
+        """Query /models when a configured model returns 404 and select best active tier model."""
+        try:
+            m_resp = client.get(f"{base_url.rstrip('/')}/models", headers=headers)
+            m_resp.raise_for_status()
+            items = m_resp.json().get("data") or []
+            excluded = ("whisper", "guard", "tts", "orpheus", "safeguard", "embedding")
+            candidates = [
+                str(item["id"])
+                for item in items
+                if item.get("id") and not any(bad in str(item["id"]).lower() for bad in excluded)
+            ]
+            if not candidates:
+                return None
+
+            prefs = (
+                ("gpt-oss-20b", "8b", "mini", "flash", "qwen", "llama")
+                if tier == "worker"
+                else ("gpt-oss-120b", "70b", "27b", "32b", "gpt-oss", "llama", "qwen")
+            )
+            for token in prefs:
+                match = next((c for c in candidates if token in c.lower()), None)
+                if match:
+                    return match
+            return candidates[0]
+        except Exception:
+            return None
 
     @staticmethod
     def _parse_json_content(content: str) -> dict[str, Any]:

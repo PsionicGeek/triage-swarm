@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import httpx
+
 from app.config import Settings
 from app.llm.router import TieredLLMRouter
 
@@ -33,3 +35,55 @@ def test_mock_provider_returns_deterministic_json():
     assert res.provider == "mock"
     assert res.data == {"ok": True, "code": 429}
     assert res.tokens_used > 0
+
+
+def test_404_model_not_found_auto_discovers_active_model(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "whisper-large-v3"},
+                        {"id": "openai/gpt-oss-20b"},
+                        {"id": "openai/gpt-oss-120b"},
+                    ]
+                },
+            )
+        body = request.read().decode("utf-8")
+        if "deprecated-model" in body:
+            return httpx.Response(404, json={"error": {"code": "model_not_found"}})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"status": "recovered"}'}}],
+                "usage": {"total_tokens": 111},
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+
+    def patched_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", patched_client)
+
+    settings = Settings(
+        llm_provider="groq",
+        groq_api_key="gsk_test",
+        groq_worker_model="deprecated-model",
+    )
+    router = TieredLLMRouter(settings)
+    res = router.complete_json(
+        tier="worker",
+        system_prompt="Return JSON",
+        user_prompt="ping",
+        fallback_fn=lambda: {"status": "fallback"},
+    )
+    assert res.provider == "groq"
+    assert res.model_used == "openai/gpt-oss-20b"
+    assert res.data == {"status": "recovered"}
+    assert res.tokens_used == 111
+    assert res.fallback_reason is None

@@ -29,7 +29,7 @@ flowchart TD
 - **Hybrid RAG (`backend/app/rag/`)**:
   - Combines Qdrant cosine similarity, code-aware BM25 lexical matching (camelCase/snake_case/error-code tokenization), Reciprocal Rank Fusion (`k=60`), and exact-identifier reranking.
 - **Tiered Model Router (`backend/app/llm/router.py`)**:
-  - Splits lightweight extraction (`worker` tier) from synthesis/auditing (`critic` tier), supporting **Groq** (`llama-3.1-8b-instant` / `llama-3.3-70b-versatile`), **Gemini**, **OpenAI**, **Ollama**, and deterministic offline mode.
+  - Splits lightweight extraction (`worker` tier) from synthesis/auditing (`critic` tier), supporting **Groq** (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`), **Gemini**, **OpenAI**, **Ollama**, and deterministic offline mode.
   - Enforces per-run `MAX_AGENT_STEPS`, `MAX_TOKEN_BUDGET`, and `MAX_CRITIC_REVISIONS` circuit breakers.
 - **Streaming API & Control Plane (`backend/app/main.py`, `frontend/`)**:
   - `POST /api/triage/stream` streams per-node updates via Server-Sent Events (SSE) to the Next.js dashboard, alongside a Hybrid RAG fusion score inspector, custom document ingestion, and 1-click HITL resolution.

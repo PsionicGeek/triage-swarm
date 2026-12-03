@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     # Groq Free Tier Models (OpenAI-compatible API)
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_worker_model: str = "llama-3.1-8b-instant"
-    groq_critic_model: str = "llama-3.3-70b-versatile"
+    groq_worker_model: str = "openai/gpt-oss-20b"
+    groq_critic_model: str = "openai/gpt-oss-120b"
 
     # Gemini
     gemini_api_key: str = ""
